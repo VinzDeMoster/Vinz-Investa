@@ -1,2 +1,74 @@
-<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Investa</title><link rel="stylesheet" href="style.css">
-<main><h1>Investa</h1><p class="mut">Simulasi trading dengan saldo virtual.</p><a href="investor/"><button>Aplikasi Investor</button></a><a href="perusahaan/"><button class="s">Portal Perusahaan</button></a></main></html>
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Investa</title><link rel="stylesheet" href="../style.css"></head>
+<body><main id="app"></main><nav id="nav" hidden></nav>
+<script type="module">
+import {auth,db,A,F,rp,hash,chart,esc} from "../firebase.js";
+let U,P,assets=[],news=[],tab="home",sel=null,step="login";const unsub=[];
+const app=document.getElementById("app"),nav=document.getElementById("nav");
+const v=i=>document.getElementById(i)?.value.trim(), find=id=>assets.find(a=>a.id===id);
+const T=[["home","Beranda"],["stock","Saham"],["crypto","Crypto"],["pf","Portofolio"]];
+const ago=t=>t?.toMillis?new Date(t.toMillis()).toLocaleString("id-ID",{dateStyle:"medium",timeStyle:"short"}):"baru saja";
+const chg=a=>{const h=a.hist||[];return h.length>1?(a.price/h[h.length-2]-1)*100:0};
+const pc=n=>`<span class="${n>=0?"up":"dn"}">${n>=0?"▲":"▼"} ${Math.abs(n).toFixed(2)}%</span>`;
+const sg=n=>(n>=0?"+":"")+rp(n);
+
+function boot(u){unsub.splice(0).forEach(f=>f());U=u;step="login";
+ unsub.push(F.onSnapshot(F.doc(db,"users",u.uid),d=>{P=d.data();draw()}),
+  F.onSnapshot(F.collection(db,"assets"),q=>{assets=q.docs.map(d=>({id:d.id,...d.data()}));draw()}),
+  F.onSnapshot(F.query(F.collection(db,"news"),F.orderBy("ts","desc"),F.limit(20)),q=>{news=q.docs.map(d=>d.data());draw()}));}
+A.onAuthStateChanged(auth,async u=>{
+ if(!u){unsub.splice(0).forEach(f=>f());U=P=null;sel=null;return draw()}
+ U=u;const s=await F.getDoc(F.doc(db,"users",u.uid));
+ if(s.exists())boot(u);else{step="profile";draw()}});
+
+const authView=()=>{
+ if(step==="profile")return `<h1>Lengkapi profil</h1><p class="mut">Langkah 2 dari 2</p><input id="n" placeholder="Nama lengkap"><input id="p" type="password" inputmode="numeric" maxlength="6" placeholder="Buat PIN 6 angka"><button data-a="profile">Selesai</button>`;
+ const su=step==="signup";
+ return `<h1>Investa</h1><p class="mut">Simulasi trading. Saldo virtual, bukan uang asli.</p><h2>${su?"Daftar":"Masuk"}</h2><input id="e" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password (min. 6)"><button data-a="${su?"signup":"login"}">${su?"Lanjut":"Masuk"}</button><button class="s" data-a="swap">${su?"Sudah punya akun? Masuk":"Belum punya akun? Daftar"}</button>`};
+
+const list=k=>`<h2>${k==="stock"?"Saham":"Crypto"}</h2>`+(assets.filter(a=>a.kind===k).map(a=>`<div class="card row" data-a="open" data-id="${a.id}"><div><b>${esc(a.symbol)}</b><div class="mut">${esc(a.name)} · ${esc(a.company)}</div></div><div style="text-align:right"><b>${rp(a.price)}</b><div>${pc(chg(a))}</div></div></div>`).join("")||`<p class="mut">Belum ada yang ditawarkan.</p>`);
+const views={
+ home:()=>`<h2>Halo, ${esc(P.name)}</h2><p class="mut">Berita terbaru dari perusahaan</p>`+(news.map(n=>`<div class="card"><b>${esc(n.title)}</b><p>${esc(n.body)}</p><span class="tag">${esc(n.company)} · ${ago(n.ts)}</span></div>`).join("")||`<p class="mut">Belum ada berita.</p>`),
+ stock:()=>list("stock"),crypto:()=>list("crypto"),
+ pf:()=>{let val=0,cost=0;
+  const rows=Object.entries(P.hold||{}).filter(([id,h])=>h.q>0&&find(id)).map(([id,h])=>{const a=find(id),cur=a.price*h.q,pl=cur-h.c*h.q;val+=cur;cost+=h.c*h.q;
+   return `<div class="card row" data-a="open" data-id="${id}"><div><b>${esc(a.symbol)}</b><div class="mut">${+h.q.toFixed(6)} × ${rp(a.price)}</div></div><div style="text-align:right"><b>${rp(cur)}</b><div class="${pl>=0?"up":"dn"}">${sg(pl)}</div></div></div>`}).join("");
+  const pl=val-cost;
+  return `<h2>Portofolio</h2><div class="card"><div class="mut">Total saldo</div><h1>${rp(P.balance+val)}</h1><div class="row"><span class="mut">Tunai ${rp(P.balance)}</span><span class="${pl>=0?"up":"dn"}">Untung/rugi ${sg(pl)}</span></div></div><button data-a="topup">Top up saldo simulasi</button><h3>Produk dimiliki</h3>`+(rows||`<p class="mut">Belum ada.</p>`)+`<button class="s" data-a="out">Keluar</button>`}
+};
+const detail=()=>{const a=find(sel);if(!a)return`<button class="s" data-a="back">← Kembali</button>`;const h=P.hold?.[a.id]?.q||0;
+ return `<button class="s" data-a="back">← Kembali</button><h2>${esc(a.symbol)} <span class="mut">${esc(a.name)}</span></h2><h1>${rp(a.price)} ${pc(chg(a))}</h1><div class="card"><canvas id="ch"></canvas><p class="tag">Grafik bertambah setiap perusahaan mengubah harga.</p></div><p class="mut">Tersedia: ${a.supply} · Kamu punya: ${+h.toFixed(6)}</p><input id="q" type="number" min="0" step="${a.kind==="crypto"?"any":"1"}" placeholder="Jumlah"><div class="grid"><button data-a="buy" data-id="${a.id}">Beli</button><button class="s" data-a="sell" data-id="${a.id}">Jual</button></div>`};
+
+function draw(){
+ if(!U||!P){nav.hidden=true;app.innerHTML=U&&step!=="profile"?`<p class="mut">Memuat…</p>`:authView();return}
+ const q=document.getElementById("q")?.value;
+ nav.hidden=false;nav.innerHTML=T.map(([k,l])=>`<button class="${tab===k&&!sel?"on":""}" data-t="${k}">${l}</button>`).join("");
+ app.innerHTML=sel?detail():views[tab]();
+ const qi=document.getElementById("q");if(q&&qi)qi.value=q;
+ if(sel)chart(document.getElementById("ch"),find(sel)?.hist||[]);}
+
+async function pin(){const p=prompt("Masukkan PIN 6 angka:");if(!p)return false;if(await hash(p)===P.pin)return true;alert("PIN salah");return false}
+async function trade(id,buy){const a=find(id),q=parseFloat(v("q"));
+ if(!(q>0)||(a.kind==="stock"&&!Number.isInteger(q)))return alert("Jumlah tidak valid");
+ if(!await pin())return;
+ try{await F.runTransaction(db,async t=>{
+  const ar=F.doc(db,"assets",id),ur=F.doc(db,"users",U.uid),as=(await t.get(ar)).data(),us=(await t.get(ur)).data();
+  const h=us.hold?.[id]||{q:0,c:0},cost=as.price*q;
+  if(buy){if(q>as.supply)throw"Stok tidak cukup";if(cost>us.balance)throw"Saldo tidak cukup";
+   t.update(ar,{supply:as.supply-q});t.update(ur,{balance:us.balance-cost,["hold."+id]:{q:h.q+q,c:(h.c*h.q+cost)/(h.q+q)}})}
+  else{if(q>h.q)throw"Jumlah melebihi kepemilikan";
+   t.update(ar,{supply:as.supply+q});t.update(ur,{balance:us.balance+cost,["hold."+id]:{q:h.q-q,c:h.c}})}});
+  alert("Berhasil")}catch(e){alert(e.message||e)}}
+
+const acts={
+ swap(){step=step==="signup"?"login":"signup";draw()},
+ async login(){try{await A.signInWithEmailAndPassword(auth,v("e"),v("pw"))}catch{alert("Email atau password salah")}},
+ async signup(){try{await A.createUserWithEmailAndPassword(auth,v("e"),v("pw"))}catch(e){alert("Gagal daftar: "+e.code)}},
+ async profile(){if(!v("n")||!/^\d{6}$/.test(v("p")))return alert("Isi nama dan PIN 6 angka");
+  await F.setDoc(F.doc(db,"users",U.uid),{name:v("n"),pin:await hash(v("p")),balance:0,hold:{}});boot(U)},
+ open(id){sel=id;draw()},back(){sel=null;draw()},buy:id=>trade(id,1),sell:id=>trade(id,0),
+ async topup(){const n=parseFloat(prompt("Jumlah top up (saldo simulasi, Rp):"));if(!(n>0)||n>1e10)return;if(!await pin())return;
+  await F.updateDoc(F.doc(db,"users",U.uid),{balance:F.increment(n)})},
+ out(){A.signOut(auth)}};
+document.addEventListener("click",e=>{const b=e.target.closest("[data-a],[data-t]");if(!b)return;
+ if(b.dataset.t){tab=b.dataset.t;sel=null;draw()}else acts[b.dataset.a]?.(b.dataset.id)});
+</script></body></html>
